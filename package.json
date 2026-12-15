@@ -1,6 +1,6 @@
 {
   "name": "dsh-proof-check",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "DSH 输入框里的本地中文校对：确定错字发送前提醒，可疑用词只画轻提示。",
   "type": "module",
   "license": "MIT",
@@ -37,6 +37,7 @@
     "icon.svg",
     "README.md",
     "LICENSE",
+    "LICENSES",
     "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {

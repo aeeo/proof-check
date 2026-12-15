@@ -17,6 +17,9 @@
  * 数据来源与统计方法见 scripts/mine-corpus.mjs。
  */
 
+import { CURATED_BLOCK_RULES } from './block-curated.js';
+import { CURATED_HINT_RULES } from './hint-curated.js';
+
 const BLOCK_RULES = Object.freeze([
 
   ["在接再厉", "再接再厉"],
@@ -137,6 +140,7 @@ const BLOCK_RULES = Object.freeze([
   ["自名得意", "自鸣得意"],
   ["走头无路", "走投无路"],
   ["坐无虚席", "座无虚席"],
+  ...CURATED_BLOCK_RULES,
 ]);
 
 const HINT_RULES = Object.freeze([
@@ -317,6 +321,7 @@ const HINT_RULES = Object.freeze([
   ["遭塌", "糟蹋"],
   ["展转", "辗转"],
   ["真缔", "真谛"],
+  ...CURATED_HINT_RULES,
 ]);
 
 /** 自动表里实测会误报的错形，直接不报。 */
@@ -397,6 +402,12 @@ const EXCEPTIONS = Object.freeze({
   // 按装置、按排名
   '按装': { next: '置订修' },
   '按排': { next: '名序队版' },
+  // 常见词里可能跨词出现：预防害虫、粘贴子串 / 子节点、等待慢车
+  '防害': { next: '虫' },
+  '贴子': { next: '串节' },
+  '待慢': { next: '车下' },
+  // 不能自已（固定搭配里的「自已」不是「自己」的错写）
+  '自已': { prev: '能' },
 });
 
 export { BLOCK_RULES, HINT_RULES, DOUBLES, EXCEPTIONS, NO_HINT };

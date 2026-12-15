@@ -9,6 +9,7 @@
  *   但既不产生问题，也不计入有效字数。
  */
 import { BLOCK_RULES, HINT_RULES, DOUBLES, EXCEPTIONS, NO_HINT } from './rules.js';
+import { GENERATED_BLOCK_PAIRS } from './block-generated.js';
 import { GENERATED_PAIRS } from './generated.js';
 import { CONTEXT_RULES } from './context.js';
 
@@ -50,6 +51,7 @@ function indexRules(rules, tier) {
 }
 
 indexRules(BLOCK_RULES, 'block');
+indexRules(GENERATED_BLOCK_PAIRS, 'block');
 indexRules(HINT_RULES, 'hint');
 
 // 自动生成的同音/形近错形：永远是提示级，只负责"看出哪里可疑"。
@@ -128,15 +130,21 @@ function levelOf(tier, strict, masked, start, end) {
  * @param {Set<string>} ignored
  * @param {boolean} strict
  */
-function matchRule(masked, start, ignored, strict) {
+function matchRules(masked, start, ignored, strict) {
   const bucket = INDEX.get(masked[start]);
-  if (!bucket) return null;
+  if (!bucket) return [];
+  const found = [];
   for (const rule of bucket) {
     const end = start + rule.length;
     if (end > masked.length) continue;
     if (!masked.startsWith(rule.wrong, start)) continue;
     if (ignored.has(rule.key)) continue;
-    if (rule.tier === 'soft' && NO_HINT.has(rule.wrong)) continue;
+    if (rule.tier === 'soft') {
+      // 自动表只在「整段就是这两个/三个字」时提示。中文没有词边界，自动表
+      // 在正常句子里大量命中跨词片段（新闻实测 5.8 万字出现 91 条假提示），
+      // 手写词表（BLOCK_RULES / HINT_RULES）才负责连续文本里的提示。
+      if (NO_HINT.has(rule.wrong) || !isIsolated(masked, start, end)) continue;
+    }
     const exception = EXCEPTIONS[rule.wrong];
     if (
       exception &&
@@ -144,7 +152,7 @@ function matchRule(masked, start, ignored, strict) {
     ) {
       continue;
     }
-    return {
+    found.push({
       start,
       end,
       wrong: rule.wrong,
@@ -152,9 +160,32 @@ function matchRule(masked, start, ignored, strict) {
       kind: 'word',
       level: levelOf(rule.tier, strict, masked, start, end),
       key: rule.key,
-    };
+    });
   }
-  return null;
+  return found;
+}
+
+const LEVEL_RANK = { block: 2, hint: 1 };
+
+/**
+ * 候选不按「先看到谁就选谁」淘汰，而是先收集全，再按
+ * 拦截级 > 提示级、更长 > 更短、更靠前 > 更靠后的顺序贪心选择，
+ * 最后丢掉与已选片段重叠的候选。否则像「了草」（提示）会先占住
+ * 「草管人命」（拦截）的一个字，把真正的拦截挤掉。
+ * @param {{ start: number, end: number, level: 'block' | 'hint', order: number }[]} candidates
+ */
+function resolveOverlaps(candidates) {
+  const ordered = candidates.slice().sort((a, b) =>
+    (LEVEL_RANK[b.level] - LEVEL_RANK[a.level])
+    || ((b.end - b.start) - (a.end - a.start))
+    || (a.start - b.start)
+    || (a.order - b.order));
+  const accepted = [];
+  for (const candidate of ordered) {
+    if (accepted.some(issue => candidate.start < issue.end && candidate.end > issue.start)) continue;
+    accepted.push(candidate);
+  }
+  return accepted;
 }
 
 /**
@@ -207,21 +238,16 @@ export function analyzeText(text, options = {}) {
   const ignored = new Set(Array.isArray(options.ignored) ? options.ignored : []);
   const masked = maskText(source);
 
-  /** @type {{ start: number, end: number, wrong: string, right: string, kind: 'word' | 'doubling', level: 'block' | 'hint', key: string }[]} */
-  const issues = [];
+  /** @type {{ start: number, end: number, wrong: string, right: string, kind: 'word' | 'doubling', level: 'block' | 'hint', key: string, order: number }[]} */
+  const wordCandidates = [];
   for (let i = 0; i < masked.length; i += 1) {
-    const rule = matchRule(masked, i, ignored, strict);
-    if (rule) {
-      issues.push(rule);
-      i = rule.end - 1;
-      continue;
+    for (const rule of matchRules(masked, i, ignored, strict)) {
+      wordCandidates.push({ ...rule, order: wordCandidates.length });
     }
     const doubling = matchDoubling(masked, i, ignored, strict);
-    if (doubling) {
-      issues.push(doubling);
-      i += 1;
-    }
+    if (doubling) wordCandidates.push({ ...doubling, order: wordCandidates.length });
   }
+  const issues = resolveOverlaps(wordCandidates);
 
   for (const rule of CONTEXT_RULES) {
     rule.re.lastIndex = 0;

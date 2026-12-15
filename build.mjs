@@ -1,9 +1,9 @@
 /**
  * 把 src/ 下的源文件拼成 client.js。
  *
- * 拼接方式是把三个文件按顺序塞进 DSH 的客户端模块工厂里，所以源文件里不能有
- * 运行时的 import / export —— rules.js 和 detector.js 只允许用 ESM 语法给自己
- * 做单测（末尾的 export 会被这里剥掉），ui.js 是纯函数体片段。
+ * 拼接方式是把 src/ 下的文件按依赖顺序塞进 DSH 的客户端模块工厂里，源文件里
+ * 不能有运行时的 import / export —— 单测用的 ESM 语法会被这里剥掉，ui.js 是
+ * 纯函数体片段。
  * 任何漏网的模块语法都会直接抛错，不会产出坏包。
  */
 import { readFile, writeFile } from 'node:fs/promises';
@@ -12,6 +12,9 @@ import { fileURLToPath } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const SOURCES = [
+  'src/block-curated.js',
+  'src/hint-curated.js',
+  'src/block-generated.js',
   'src/rules.js',
   'src/generated.js',
   'src/context.js',
@@ -42,7 +45,7 @@ const indent = body => body.split('\n').map(line => (line ? `    ${line}` : ''))
 const banner = [
   '/*',
   ' * 由 build.mjs 生成，不要直接改这个文件。',
-  ' * 源码：src/rules.js + src/generated.js + src/context.js + src/detector.js + src/bypass.js + src/ui.js',
+  ' * 源码：src/ 下的词表、上下文、检测器、放行状态与界面文件',
   ' */',
 ].join('\n');
 

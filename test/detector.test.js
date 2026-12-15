@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { analyzeText, issueKey, maskText, isChinese } from '../src/detector.js';
 import { BLOCK_RULES, HINT_RULES, NO_HINT } from '../src/rules.js';
 import { GENERATED_PAIRS } from '../src/generated.js';
+import { GENERATED_BLOCK_PAIRS } from '../src/block-generated.js';
 
 const words = result => result.issues.map(issue => issue.wrong);
 
@@ -200,6 +201,19 @@ test('「再」后面跟地点：我再马桶上拉屎 → 我在马桶上拉屎
   assert.equal(result.blocked, true);
 });
 
+test('「再」后面跟地点：我再马路边等你 → 我在马路边等你；正确写法不误报', () => {
+  const wrong = analyzeText('我再马路边等你', { tolerance: 0 });
+  const issue = wrong.issues.find(item => item.wrong === '再');
+  assert.ok(issue, '没有识别出「再 + 马路边」');
+  assert.equal(issue.right, '在');
+  assert.equal(issue.level, 'block');
+  assert.equal(wrong.blocked, true);
+
+  const right = analyzeText('我在马路边等你', { tolerance: 0 });
+  assert.equal(right.issues.length, 0);
+  assert.equal(right.blocked, false);
+});
+
 test('句末语气词把 → 吧', () => {
   assert.deepEqual(words(analyzeText('好把，那就这样')), ['好把']);
   assert.equal(analyzeText('好把').issues[0].right, '好吧');
@@ -271,6 +285,36 @@ test('上下文规则收紧后仍能抓到真正的错字', () => {
   }
 });
 
+test('新增的常见上下文错字只提示', () => {
+  for (const [text, wrong, right] of [
+    ['他好象不太高兴', '好象', '好像'],
+    ['招聘启示贴在这里', '招聘启示', '招聘启事'],
+    ['请先登陆系统', '登陆', '登录'],
+    ['他激动得不能自己', '激动得不能自己', '激动得不能自已'],
+  ]) {
+    const result = analyzeText(text);
+    const issue = result.issues.find(item => item.wrong === wrong);
+    assert.ok(issue, `没抓到：${text}`);
+    assert.equal(issue.right, right);
+    assert.equal(issue.level, 'hint');
+    assert.equal(result.blocked, false);
+  }
+});
+
+test('新增上下文规则不误伤正常搭配', () => {
+  for (const text of [
+    '他的军舰登陆演习已经结束',
+    '先登录系统再操作',
+    '招聘启事发布在网站上',
+    '他好像已经走了',
+    '他不能自己决定这件事',
+    '我激动得不能自已',
+  ]) {
+    const result = analyzeText(text, { tolerance: 0 });
+    assert.equal(result.issueCount, 0, `误报：${text} → ${words(result).join('、')}`);
+  }
+});
+
 /* ---------------- 自动生成的同音/形近表 ---------------- */
 
 test('自动表能抓到常见同音错字', () => {
@@ -319,5 +363,46 @@ test('正常技术中文不能被自动表误伤', () => {
   for (const text of normal) {
     const result = analyzeText(text, { tolerance: 0 });
     assert.equal(result.issueCount, 0, `误报：${text} → ${words(result).join('、')}`);
+  }
+});
+
+/* ---------------- 词表扩容与重叠回归 ---------------- */
+
+test('较前的位置的提示不能盖住后面的拦截词', () => {
+  const result = analyzeText('这里写成了草管人命。', { tolerance: 0 });
+  assert.deepEqual(words(result), ['草管人命']);
+  assert.equal(result.issues[0].level, 'block');
+  assert.equal(result.blocked, true);
+});
+
+test('生成的四字拦截表真正参与拦截', () => {
+  const curated = new Set(BLOCK_RULES.map(([wrong]) => wrong));
+  const sample = GENERATED_BLOCK_PAIRS.find(([wrong]) => !curated.has(wrong));
+  assert.ok(sample, '生成的拦截表是空的');
+  const result = analyzeText(`这里写成了${sample[0]}。`, { tolerance: 0 });
+  const issue = result.issues.find(item => item.wrong === sample[0]);
+  assert.ok(issue, `没抓到生成词条：${sample[0]}`);
+  assert.equal(issue.level, 'block');
+});
+
+test('新增的高置信成语错字参与拦截', () => {
+  for (const text of ['悲欢离和', '同仇敌概', '修茸一新', '大厅广众', '座佑铭']) {
+    const issue = analyzeText(text, { tolerance: 0 }).issues.find(item => item.wrong === text);
+    assert.ok(issue, `没抓到：${text}`);
+    assert.equal(issue.level, 'block', `未拦截：${text}`);
+  }
+});
+
+test('新增的两字常见错字只提示', () => {
+  for (const [text, wrong] of [['必竟如此', '必竟'], ['我很遗撼', '遗撼'], ['已经告磬', '告磬'], ['无法决择', '决择'], ['心情烦燥', '烦燥']]) {
+    const issue = analyzeText(text, { tolerance: 0 }).issues.find(item => item.wrong === wrong);
+    assert.ok(issue, `没抓到：${text}`);
+    assert.equal(issue.level, 'hint', `不应拦截：${text}`);
+  }
+});
+
+test('可能跨词的两字提示不误报正常句子', () => {
+  for (const text of ['预防害虫', '粘贴子串', '粘贴子节点', '等待慢车']) {
+    assert.equal(analyzeText(text, { tolerance: 0 }).issueCount, 0, `误报：${text}`);
   }
 });
