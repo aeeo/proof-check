@@ -76,18 +76,21 @@
 
 不需要 Host 工具、不需要 `inputActions.setDraft`，也不改写 Lexical 内部状态，所以不污染撤销栈、不和输入法打架。
 
-## 为什么不用 composer.dock 槽位
+## 为什么用输入区插槽
 
-`conversation.composer.dock` 是会话级槽位：首页没有活动会话时不会挂载。为了首页和会话页都能显示触发器，客户端在 `apply()` 时往 `document.body` 挂一个 React root，用 `document.querySelector('[data-composer-card]')` 找输入卡，用 `getBoundingClientRect()` 把触发器贴到卡片右上角外侧，再用 document 级捕获监听驱动检测和闸门。
+触发器是输入区里的工具，不是会话装饰。`conversation.composer.dock` 在输入卡外侧独占一行，容易挤占布局，也不适合一个轻量校对按钮；`conversation.input.right` 是 DSH 为「发送动作前的紧凑控件」预留的插槽，由 DSH 排版并分配空间，会自然排在模型选择器旁边，不会浮在输入卡上方遮挡正文或其他控件。
+
+客户端半区在 `apply()` 中声明 `inject: ['slots', 'locale']`，把 `Dock` 注册到 `conversation.input.right`，可见文案通过 `ctx.locale` 提供中英文。样式使用 DSH 暴露的 `--dsw-*` 主题 token（品牌蓝 `--dsw-alias-link`、`--dsw-alias-button-info-*`、面板表面 `--dsw-menu-surface-fill`、圆角、focus ring、明暗主题表面等），不硬编码一套自己的配色。发送检测仍读取输入卡 DOM 文本，但触发器本身不再手工定位，也不向 `document.body` 追加第二个 React root。
 
 ## 界面与交互
 
 目标是「平时只占一小条，发送前才展开」：
 
-- 触发器在输入框右上方：无问题时「校对」，有确定错字时「N 处错字」，只有建议时「N 条建议」，关闭后「校对已关」。不自动弹面板。
+- 触发器在输入区工具行（模型选择器左侧、发送按钮之前）：无问题时「校对」，有确定错字时「N 处错字」，只有建议时「N 条建议」，关闭后「校对已关」。不自动弹面板；主题色跟随 DSH（浅色主题为深蓝，深色主题为浅蓝）。
 - 面板右上角：进入设置的齿轮 + 校对总开关；设置页右上角只有「返回」。没有关闭按钮，点面板外（`pointerdown`）或按 `Esc` 自动收起；继续输入时收起。
 - 阻断时面板显示确定错误列表和「仍要发送」；非阻断时建议列表默认折叠在「N 条建议」或「N 条建议，不影响发送」后面。
 - 设置项：校对开关、严格模式、在输入框标出建议（`showHints`）、忽略的词（全部恢复）、高级里的容错率。设置改变后重新校验，也清掉上一轮「仍要发送」的临时放行。
+- 触发器由 DSH 插槽分配空间，不覆盖输入卡；面板是挂在 `document.body` 的弹层，以触发器按钮为锚点向上弹出。
 
 ## 检测器
 
@@ -154,9 +157,9 @@ analyzeText(text, { tolerance, ignored, strict })
 ## 测试策略
 
 - `test/detector.test.js`（28 个）：分层、孤立升级、严格模式、真实语料与常见搭配误报回归、上下文规则、自动表只提示、掩码、叠字、容错率边界与分母、忽略、最长匹配、emoji 偏移、空输入、词表自洽。
-- `test/client.test.js`（8 个）：用最小 DOM 桩跑 `client.js`，验证加载/渲染，以及 Enter 闸门（确定错误/两字词/Shift+Enter/其他按键/卡片内按钮）和 role=button 发送键点击。
+- `test/client.test.js`（9 个）：用最小 DOM 桩跑 `client.js`，验证加载、插槽注册与 locale 注册（不向 `document.body` 挂载 UI）、Enter 闸门（确定错误/两字词/Shift+Enter/其他按键/卡片内按钮）和 role=button 发送键点击，以及「触发器自身不被误判成发送控件」的回归用例。
 - `test/bypass.test.js`（2 个）：验证「仍要发送」只匹配同一输入框和同一文本，清掉或重新绑定后立即失效。
-- `scripts/cdp-e2e.mjs`（6 类场景）：真浏览器里跑「拦截 → 误报解拦 → 提示级放行 → 仍要发送只放行当前文本 → role=button 合成发送控件 → 新 UI 的面板/设置/总开关/点外关闭/输入收起」，需要 DSH + Chrome，不进 `node --test`。
+- `scripts/cdp-e2e.mjs`（6 类场景）：真浏览器里跑「拦截 → 误报解拦 → 提示级放行 → 仍要发送只放行当前文本 → role=button 合成发送控件 → 新 UI 的插槽位置/蓝色主题/面板/设置/总开关/点外关闭/输入收起」，需要 DSH + Chrome，不进 `node --test`。
 
 ## 后续可做
 

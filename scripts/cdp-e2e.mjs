@@ -7,7 +7,7 @@
  *
  * 覆盖：插件加载、拦截级 Enter 被拦、误报解拦、提示级放行、
  * 「仍要发送」只放行同一输入框同一段文字、role=button 发送控件、
- * 新 UI 的面板/设置/总开关/点外关闭/输入收起。
+ * 新 UI 的插槽位置/主题色/面板/设置/总开关/点外关闭/输入收起。
  *
  * 测试探针在 document 捕获阶段登记在插件之后：
  *   - 插件拦截时已经 stopImmediatePropagation，探针不会运行；
@@ -138,6 +138,7 @@ async function installProbe() {
     const sendControlOf = element => {
       const control = element && element.closest ? element.closest(SELECTOR) : null;
       if (!control || !cardOf(control)) return null;
+      if (control.closest('[data-proof-check-ui]')) return null;
       const label = [
         control.getAttribute('aria-label') ?? '',
         control.title ?? '',
@@ -243,6 +244,8 @@ const diagnostics = await evaluate(`(() => ({
   composerCards: document.querySelectorAll('[data-composer-card]').length,
   pluginStyle: !!document.querySelector('style[data-plugin="dsh-proof-check"]'),
   pluginHost: !!document.querySelector('.proof-check-host'),
+  triggerInComposer: !!document.querySelector('[data-composer-card] .proof-check-trigger'),
+  slotBar: !!document.querySelector('[data-composer-card] .proof-check-bar'),
   trigger: document.querySelector('.proof-check-trigger')?.textContent ?? null,
   highlights: window.CSS?.highlights ? [...window.CSS.highlights.keys()] : null,
   sendControl: (() => {
@@ -254,6 +257,9 @@ const diagnostics = await evaluate(`(() => ({
 console.log('DIAGNOSTICS', JSON.stringify(diagnostics, null, 2));
 if (!diagnostics.pluginStyle || !diagnostics.trigger) fail('插件没加载（没有样式或触发器）');
 if (!diagnostics.sendControl) fail('没找到发送控件');
+if (!diagnostics.triggerInComposer || !diagnostics.slotBar || diagnostics.pluginHost) {
+  fail('插件没有挂在输入区插槽里');
+}
 
 await reloadReset();
 
@@ -493,6 +499,40 @@ const uiInitial = await evaluate(`(() => ({
 console.log('UI_INITIAL', JSON.stringify(uiInitial, null, 2));
 if (uiInitial.trigger !== '1 条建议' || !((uiInitial.hintHighlight ?? 0) > 0) || (uiInitial.blockHighlight ?? 0) > 0 || uiInitial.panel) {
   fail('新 UI 初始状态不对');
+}
+
+const placement = await evaluate(`(() => {
+  const trigger = document.querySelector('.proof-check-trigger');
+  const card = document.querySelector('[data-composer-card]');
+  const model = card.querySelector('[aria-label^="选择模型"]');
+  const send = [...card.querySelectorAll('button')]
+    .find(element => /发送消息|send message/i.test(element.getAttribute('aria-label') ?? ''));
+  const rect = element => element ? element.getBoundingClientRect() : null;
+  const tr = rect(trigger);
+  const mr = rect(model);
+  const sr = rect(send);
+  const cr = rect(card);
+  const overlap = (a, b) => !!a && !!b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  const probe = document.createElement('span');
+  probe.style.color = 'var(--dsw-alias-link)';
+  document.body.appendChild(probe);
+  const expected = getComputedStyle(probe).color;
+  probe.remove();
+  return {
+    inCard: card.contains(trigger),
+    trigger: tr && { left: tr.left, right: tr.right, top: tr.top, bottom: tr.bottom, width: tr.width, height: tr.height },
+    modelOverlap: overlap(tr, mr),
+    sendOverlap: overlap(tr, sr),
+    insideCard: cr ? tr.left >= cr.left - 1 && tr.top >= cr.top - 1 && tr.right <= cr.right + 1 && tr.bottom <= cr.bottom + 1 : false,
+    color: getComputedStyle(trigger).color,
+    expectedColor: expected,
+  };
+})()`);
+console.log('PLACEMENT', JSON.stringify(placement, null, 2));
+if (!placement.inCard || !placement.insideCard || placement.modelOverlap || placement.sendOverlap
+  || !placement.trigger || placement.trigger.height < 24 || placement.trigger.height > 32
+  || placement.color !== placement.expectedColor) {
+  fail('校对按钮没有在输入区插槽里，或位置/主题色不对');
 }
 
 const openedPanel = await evaluate(`(() => {

@@ -7,7 +7,6 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const { createPortal } = require('react-dom');
-    const { createRoot } = require('react-dom/client');
     const { useEffect, useRef, useState, useSyncExternalStore } = React;
 
     /**
@@ -12843,7 +12842,7 @@ window.__ModuleLoader__.load({
     }
 
     /* ------------------------------------------------------------------ *
-     * 客户端半区：一条固定位置的 UI + document 级事件闸门。
+     * 客户端半区：一个插在 DSH 工具条里的 UI + document 级事件闸门。
      *
      * 这个文件是「函数体片段」，会被 build.mjs 拼进 client.js 里的
      * window.__ModuleLoader__.load({ factory(require) { ... } }) 内，
@@ -12862,48 +12861,116 @@ window.__ModuleLoader__.load({
     const STYLE_ATTR = 'data-plugin="dsh-proof-check"';
     const HL_BLOCK = 'dsh-proof-check-block';
     const HL_HINT = 'dsh-proof-check-hint';
-    const YELLOW = '#f5b301';
     const SEND_CONTROL_SELECTOR = 'button, [role="button"], [type="submit"]';
 
     const h = React.createElement;
 
-    /**
-     * 面板必须是**不透明**的：DSH 的 --dsw-specific-menu 这类 token 带透明度，
-     * 直接拿来当背景会出现"字浮在聊天内容上"的效果。这里按背景明暗配一套实色，
-     * 保证任何主题下都看得清。
-     */
-    function readTheme() {
-      const luminanceOf = value => {
-        const match = /rgba?\(([^)]+)\)/.exec(value ?? '');
-        if (!match) return 0.9;
-        const [r, g, b, alpha = 1] = match[1].split(',').map(Number);
-        if (alpha < 0.5) return 0.9;
-        return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-      };
-      let lum = 0.9;
-      try {
-        const card = document.querySelector(CARD_SELECTOR);
-        const cardBg = card ? getComputedStyle(card).backgroundColor : '';
-        const parsedCard = luminanceOf(cardBg);
-        lum = parsedCard < 0.9 ? parsedCard : luminanceOf(getComputedStyle(document.body).backgroundColor);
-      } catch (_error) {
-        lum = 0.9;
-      }
-      return lum >= 0.5
-        ? {
-            surface: '#ffffff', ink: '#111827', muted: '#6b7280', line: 'rgba(17,24,39,.10)',
-            soft: '#eef0f3', hover: 'rgba(17,24,39,.055)', input: '#f3f4f6',
-            amber: '#a45a00', amberLine: '#d99a00', amberSoft: 'rgba(217,154,0,.12)',
-            green: '#15803d', switchOn: '#d99a00', switchOff: 'rgba(107,114,128,.25)',
-            shadow: '0 18px 60px rgba(15,23,42,.22)',
-          }
-        : {
-            surface: '#171b22', ink: '#e5e7eb', muted: '#98a2b3', line: 'rgba(255,255,255,.11)',
-            soft: '#1c212b', hover: 'rgba(255,255,255,.065)', input: '#0e1116',
-            amber: '#f5c451', amberLine: '#e0a100', amberSoft: 'rgba(245,179,1,.12)',
-            green: '#6ee7b7', switchOn: '#c98b00', switchOff: 'rgba(148,163,184,.30)',
-            shadow: '0 24px 70px rgba(0,0,0,.55)',
-          };
+    const NS = 'proofCheck';
+    const zh = {
+      'trigger.off': '校对已关',
+      'trigger.label': '校对',
+      'trigger.blocked': '{count} 处错字',
+      'trigger.hints.one': '{count} 条建议',
+      'trigger.hints.many': '{count} 条建议',
+      'trigger.title.on': '校对 · 点击查看建议与设置',
+      'trigger.title.off': '校对已关闭',
+      'panel.title': '校对',
+      'panel.offTitle': '校对已关',
+      'panel.offBody': '输入时不再检查，也不会拦截发送。',
+      'panel.empty': '没有发现需要修正的问题。',
+      'panel.suggestions': '建议',
+      'panel.blockedTitle': '发现 {count} 处错字',
+      'panel.aria': '校对',
+      'panel.disclosureBlocked': '{count} 条建议，不影响发送',
+      'panel.disclosure': '{count} 条建议',
+      'panel.collapseHints': '收起建议',
+      'panel.sendAnyway': '仍要发送',
+      'panel.sendAnyway.title': '只放行这一次；改字后会重新校验',
+      'note.enter': '已放行：直接按 Enter 发送这一条（改动文字后会重新校验）。',
+      'issue.locate': '点击在输入框里定位',
+      'issue.falsePositive': '误报',
+      'issue.falsePositive.title': '这是误报，以后不再提示',
+      'head.back': '返回',
+      'head.settings': '设置',
+      'head.enable': '开启校对',
+      'head.disable': '关闭校对',
+      'settings.title': '校对设置',
+      'settings.strict': '严格模式',
+      'settings.strict.sub': '两字词也拦截，误报会更多',
+      'settings.showHints': '在输入框标出建议',
+      'settings.showHints.sub': '关闭时，建议只出现在面板里',
+      'settings.ignored': '忽略的词',
+      'settings.ignoredCount': '{count} 个',
+      'settings.restoreAll': '全部恢复',
+      'settings.advanced': '高级',
+      'settings.tolerance': '容错率',
+      'settings.rate': '当前 {rate}%',
+      'settings.help': '0% 表示一处需修正就不让发送；填 100 就只提示、不拦截。',
+      'diag.input.ok': '输入框 已识别',
+      'diag.input.missing': '输入框 没找到',
+      'diag.paint.ok': '画线 可用',
+      'diag.paint.unsupported': '画线 不支持',
+      'diag.send.ok': '发送键 已识别',
+      'diag.send.okLabel': '发送键 已识别（{label}）',
+      'diag.send.missing': '发送键 没认出',
+    };
+    const en = {
+      'trigger.off': 'Proof Check off',
+      'trigger.label': 'Proof Check',
+      'trigger.blocked': '{count} to fix',
+      'trigger.hints.one': '{count} hint',
+      'trigger.hints.many': '{count} hints',
+      'trigger.title.on': 'Proof Check · click for suggestions and settings',
+      'trigger.title.off': 'Proof Check is off',
+      'panel.title': 'Proof Check',
+      'panel.offTitle': 'Proof Check is off',
+      'panel.offBody': 'Typing is no longer checked, and sending is not blocked.',
+      'panel.empty': 'Nothing to fix.',
+      'panel.suggestions': 'Suggestions',
+      'panel.blockedTitle': 'Fix {count} before sending',
+      'panel.aria': 'Proof Check',
+      'panel.disclosureBlocked': 'Hints ({count}) · not blocking',
+      'panel.disclosure': 'Hints ({count})',
+      'panel.collapseHints': 'Hide hints',
+      'panel.sendAnyway': 'Send anyway',
+      'panel.sendAnyway.title': 'Allow this send only; edits are checked again.',
+      'note.enter': 'Allowed once: press Enter to send this message (editing the text will check it again).',
+      'issue.locate': 'Click to locate in the input',
+      'issue.falsePositive': 'False positive',
+      'issue.falsePositive.title': 'Not a typo; never suggest this again',
+      'head.back': 'Back',
+      'head.settings': 'Settings',
+      'head.enable': 'Turn on Proof Check',
+      'head.disable': 'Turn off Proof Check',
+      'settings.title': 'Proof Check settings',
+      'settings.strict': 'Strict mode',
+      'settings.strict.sub': 'Blocks two-character words too; more false positives',
+      'settings.showHints': 'Mark hints in the input',
+      'settings.showHints.sub': 'When off, suggestions appear only in the panel',
+      'settings.ignored': 'Ignored words',
+      'settings.ignoredCount': '{count} saved',
+      'settings.restoreAll': 'Restore all',
+      'settings.advanced': 'Advanced',
+      'settings.tolerance': 'Tolerance',
+      'settings.rate': 'Now {rate}%',
+      'settings.help': '0% blocks the first required fix; 100% only warns and never blocks.',
+      'diag.input.ok': 'Editor detected',
+      'diag.input.missing': 'Editor not found',
+      'diag.paint.ok': 'Highlights available',
+      'diag.paint.unsupported': 'Highlights unavailable',
+      'diag.send.ok': 'Send button detected',
+      'diag.send.okLabel': 'Send button detected ({label})',
+      'diag.send.missing': 'Send button not found',
+    };
+
+    function fillTemplate(template, params) {
+      return String(template).replace(/\{(\w+)\}/g, (match, name) =>
+        params && Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : match,
+      );
+    }
+
+    function fallbackT(key, params) {
+      return fillTemplate(zh[key] ?? key, params);
     }
 
     const EMPTY_ANALYSIS = Object.freeze({
@@ -13180,7 +13247,8 @@ window.__ModuleLoader__.load({
 
     function findSendControl(card) {
       if (!card) return null;
-      const controls = Array.from(card.querySelectorAll(SEND_CONTROL_SELECTOR));
+      const controls = Array.from(card.querySelectorAll(SEND_CONTROL_SELECTOR))
+        .filter(control => !control.closest('[data-proof-check-ui]'));
       const labelOf = control =>
         `${control.getAttribute?.('aria-label') ?? ''} ${control.title ?? ''} ${control.textContent ?? ''}`;
       const disabled = control => Boolean(control.disabled || control.getAttribute?.('aria-disabled') === 'true');
@@ -13318,98 +13386,116 @@ window.__ModuleLoader__.load({
       ::highlight(${HL_BLOCK}) {
         text-decoration-line: underline;
         text-decoration-style: wavy;
-        text-decoration-color: #d99a00;
+        text-decoration-color: var(--dsw-alias-state-warn-primary, #f59e0b);
         text-decoration-thickness: 1.5px;
         text-underline-offset: 4px;
       }
       ::highlight(${HL_HINT}) {
         text-decoration-line: underline;
         text-decoration-style: dotted;
-        text-decoration-color: #d99a00;
+        text-decoration-color: var(--dsw-alias-state-warn-primary, #f59e0b);
         text-decoration-thickness: 1.2px;
         text-underline-offset: 4px;
       }
       [${BLOCKED_ATTR}] {
-        outline: 2px solid rgba(217, 154, 0, 0.7);
-        outline-offset: -2px;
-      }
-      .proof-check-host {
-        position: fixed;
-        z-index: 2147483000;
-        display: none;
+        outline: 2px solid var(--dsw-alias-state-warn-primary, #f59e0b);
+        outline-offset: -3px;
+        border-radius: var(--dsw-radius-md, 12px);
       }
       .proof-check-bar {
-        display: flex;
-        align-items: center;
-        font-size: 12px;
-        line-height: 18px;
-      }
-      .proof-check-trigger {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
+        flex: none;
+      }
+      .proof-check-trigger {
+        box-sizing: border-box;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 28px;
+        padding: 0 7px;
         border: 0;
-        border-radius: 999px;
-        padding: 2px 8px;
+        border-radius: var(--dsw-radius-sm, 8px);
         background: transparent;
-        color: var(--tg-muted, #6b7280);
+        color: var(--dsw-alias-label-secondary, #61666b);
         font: inherit;
-        line-height: 18px;
-        cursor: pointer;
+        font-size: 13px;
+        font-weight: 500;
+        line-height: 20px;
         white-space: nowrap;
-        opacity: 0.78;
+        cursor: pointer;
+        transition: background-color 0.12s ease, color 0.12s ease;
       }
       .proof-check-trigger:hover,
       .proof-check-trigger[aria-expanded="true"] {
-        background: var(--tg-hover, rgba(17, 24, 39, 0.055));
-        color: var(--tg-ink, #111827);
-        opacity: 1;
+        background: var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, 0.06));
+        color: var(--dsw-alias-label-primary, #0f1115);
       }
-      .proof-check-trigger[data-tone="block"] {
-        color: var(--tg-amber, #a45a00);
-        opacity: 1;
-        font-weight: 600;
+      .proof-check-trigger[data-tone="block"],
+      .proof-check-trigger[data-tone="hint"] {
+        color: var(--dsw-alias-link, #4176e6);
       }
-      .proof-check-trigger[data-tone="idle"] { opacity: 0.58; }
-      .proof-check-trigger[data-tone="off"] { opacity: 0.5; }
-      .proof-check-trigger:focus-visible,
-      .proof-check-panel button:focus-visible,
-      .proof-check-panel summary:focus-visible {
-        outline: 2px solid var(--tg-amber-line, #d99a00);
-        outline-offset: 2px;
+      .proof-check-trigger[data-tone="off"] {
+        color: var(--dsw-alias-label-caption, #adb2b8);
+      }
+      .proof-check-trigger:focus-visible {
+        outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4176e6));
+        outline-offset: 1px;
+      }
+      .proof-check-trigger-icon {
+        display: block;
+        flex: none;
+        width: 14px;
+        height: 14px;
+        color: var(--dsw-alias-link, #4176e6);
+      }
+      .proof-check-trigger[data-tone="off"] .proof-check-trigger-icon {
+        color: currentColor;
       }
       .proof-check-panel {
         position: fixed;
         box-sizing: border-box;
+        z-index: 1100;
         width: min(352px, calc(100vw - 16px));
         max-height: min(64vh, 560px);
         overflow: auto;
-        padding: 10px 10px 9px;
-        border: 1px solid var(--tg-line, rgba(17, 24, 39, 0.10));
-        border-radius: 14px;
-        background: var(--tg-surface, #ffffff);
-        color: var(--tg-ink, #111827);
-        box-shadow: var(--tg-shadow, 0 18px 60px rgba(15, 23, 42, 0.22));
-        font: 13px/1.5 "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+        overscroll-behavior: contain;
+        padding: 4px;
+        border: 0;
+        border-radius: var(--dsw-radius-lg, 16px);
+        background-color: var(--dsw-alias-bg-layer-2, #ffffff);
+        background-color: var(--dsw-menu-surface-fill, var(--dsw-alias-bg-layer-2, #ffffff));
+        -webkit-backdrop-filter: var(--dsw-menu-backdrop-filter, blur(20px));
+        backdrop-filter: var(--dsw-menu-backdrop-filter, blur(20px));
+        color: var(--dsw-alias-label-primary, #0f1115);
+        font-family: var(--dsh-font-family-text, inherit);
+        font-size: 13px;
+        line-height: 20px;
         text-align: left;
+        --dsw-elevation-stroke-color: var(--dsw-alias-border-l1, rgba(0, 0, 0, 0.06));
+        box-shadow: var(--dsw-elevation-prominent, 0 3px 8px rgba(0, 0, 0, 0.06), 0 0 20px rgba(0, 0, 0, 0.06));
         transform-origin: bottom right;
         animation: proof-check-pop 0.14s ease-out;
-        z-index: 2147483000;
       }
       .proof-check-panel *,
       .proof-check-panel *::before,
-      .proof-check-panel *::after { box-sizing: border-box; }
+      .proof-check-panel *::after {
+        box-sizing: border-box;
+      }
+      @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+        .proof-check-panel { background: var(--dsw-alias-bg-layer-2, #ffffff); }
+      }
       @keyframes proof-check-pop {
-        from { opacity: 0; transform: translateY(4px) scale(0.99); }
+        from { opacity: 0; transform: translateY(4px) scale(0.98); }
         to { opacity: 1; transform: translateY(0) scale(1); }
       }
       .proof-check-head {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 6px;
-        margin-bottom: 4px;
-        padding-left: 2px;
+        gap: 8px;
+        min-height: 36px;
+        padding: 2px 4px 2px 8px;
       }
       .proof-check-title-wrap {
         display: flex;
@@ -13419,48 +13505,65 @@ window.__ModuleLoader__.load({
       }
       .proof-check-title {
         overflow: hidden;
-        color: var(--tg-ink, #111827);
-        font-size: 12.5px;
+        color: var(--dsw-alias-label-primary, #0f1115);
+        font-size: 13px;
         font-weight: 600;
+        line-height: 20px;
         text-overflow: ellipsis;
         white-space: nowrap;
       }
-      .proof-check-tools { display: flex; align-items: center; gap: 1px; }
-      .proof-check-icon-btn {
-        display: inline-flex;
+      .proof-check-tools {
+        display: flex;
         flex: none;
         align-items: center;
+        gap: 2px;
+      }
+      .proof-check-icon-btn {
+        box-sizing: border-box;
+        display: inline-flex;
+        align-items: center;
         justify-content: center;
-        width: 24px;
-        height: 24px;
+        width: 28px;
+        height: 28px;
         padding: 0;
         border: 0;
-        border-radius: 6px;
+        border-radius: var(--dsw-radius-sm, 8px);
         background: transparent;
-        color: var(--tg-muted, #6b7280);
+        color: var(--dsw-alias-label-secondary, #61666b);
         cursor: pointer;
       }
       .proof-check-icon-btn:hover {
-        background: var(--tg-hover, rgba(17, 24, 39, 0.055));
-        color: var(--tg-ink, #111827);
+        background: var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, 0.06));
+        color: var(--dsw-alias-label-primary, #0f1115);
       }
-      .proof-check-icon-btn svg { display: block; width: 14px; height: 14px; }
+      .proof-check-icon-btn:focus-visible {
+        outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4176e6));
+        outline-offset: -2px;
+      }
+      .proof-check-icon-btn svg {
+        display: block;
+        width: 16px;
+        height: 16px;
+      }
       .proof-check-top-switch {
+        position: relative;
         display: inline-flex;
-        flex: none;
         align-items: center;
         justify-content: center;
-        width: 34px;
-        height: 24px;
-        border-radius: 6px;
+        width: 36px;
+        height: 28px;
+        border-radius: var(--dsw-radius-sm, 8px);
         cursor: pointer;
       }
-      .proof-check-top-switch:hover { background: var(--tg-hover, rgba(17, 24, 39, 0.055)); }
-      .proof-check-top-switch input,
-      .proof-check-switch-row input {
+      .proof-check-top-switch:hover {
+        background: var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, 0.06));
+      }
+      .proof-check-switch-row input,
+      .proof-check-top-switch input {
         position: absolute;
         width: 1px;
         height: 1px;
+        margin: 0;
         opacity: 0;
         pointer-events: none;
       }
@@ -13468,249 +13571,358 @@ window.__ModuleLoader__.load({
         position: relative;
         display: block;
         flex: none;
-        width: 32px;
-        height: 18px;
+        width: 36px;
+        height: 20px;
         border-radius: 999px;
-        background: var(--tg-switch-off, rgba(107, 114, 128, 0.25));
-        transition: background 0.15s ease;
+        background: var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.12));
+        transition: background-color 0.12s ease;
       }
       .proof-check-switch::after {
         content: "";
         position: absolute;
         top: 2px;
         left: 2px;
-        width: 14px;
-        height: 14px;
+        width: 16px;
+        height: 16px;
         border-radius: 50%;
-        background: #fff;
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
-        transition: transform 0.15s ease;
+        background: var(--dsw-alias-switch-thumb, #ffffff);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+        transition: transform 0.12s ease, background-color 0.12s ease;
       }
-      .proof-check-top-switch .proof-check-switch { width: 28px; height: 16px; }
-      .proof-check-top-switch .proof-check-switch::after { width: 12px; height: 12px; }
-      .proof-check-top-switch input:checked + .proof-check-switch { background: var(--tg-switch-on, #d99a00); }
-      .proof-check-top-switch input:checked + .proof-check-switch::after { transform: translateX(12px); }
-      .proof-check-switch-row input:checked + .proof-check-switch { background: var(--tg-switch-on, #d99a00); }
-      .proof-check-switch-row input:checked + .proof-check-switch::after { transform: translateX(14px); }
-      .proof-check-top-switch input:focus-visible + .proof-check-switch,
-      .proof-check-switch-row input:focus-visible + .proof-check-switch {
-        outline: 2px solid var(--tg-amber-line, #d99a00);
+      .proof-check-switch-row input:checked + .proof-check-switch,
+      .proof-check-top-switch input:checked + .proof-check-switch {
+        background: var(--dsw-alias-button-info-fill, #4176e6);
+      }
+      .proof-check-switch-row input:checked + .proof-check-switch::after,
+      .proof-check-top-switch input:checked + .proof-check-switch::after {
+        transform: translateX(16px);
+        background: var(--dsw-alias-label-primary-foreground, #ffffff);
+      }
+      .proof-check-switch-row input:focus-visible + .proof-check-switch,
+      .proof-check-top-switch input:focus-visible + .proof-check-switch {
+        outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4176e6));
         outline-offset: 2px;
       }
-      .proof-check-issue-list { display: flex; flex-direction: column; }
-      .proof-check-hint-list { margin-top: 2px; }
+      .proof-check-issue-list {
+        display: flex;
+        flex-direction: column;
+      }
+      .proof-check-hint-list {
+        margin-top: 1px;
+      }
       .proof-check-issue-row {
         display: flex;
         align-items: center;
-        gap: 6px;
-        padding: 2px 2px 2px 6px;
-        border-radius: 8px;
+        gap: 2px;
+        padding-right: 2px;
+        border-radius: var(--dsw-radius-md, 12px);
       }
-      .proof-check-issue-row:hover { background: var(--tg-hover, rgba(17, 24, 39, 0.055)); }
+      .proof-check-issue-row:hover {
+        background: var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, 0.06));
+      }
       .proof-check-issue-main {
+        box-sizing: border-box;
         display: flex;
         flex: 1;
         align-items: baseline;
         gap: 7px;
         min-width: 0;
-        padding: 6px 2px;
+        min-height: 34px;
+        padding: 6px 4px 6px 8px;
         border: 0;
+        border-radius: var(--dsw-radius-md, 12px);
         background: transparent;
-        color: inherit;
+        color: var(--dsw-alias-label-primary, #0f1115);
         font: inherit;
+        font-size: 13px;
+        line-height: 20px;
         text-align: left;
         cursor: pointer;
       }
+      .proof-check-issue-main:focus-visible {
+        outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4176e6));
+        outline-offset: -2px;
+      }
       .proof-check-issue-wrong {
-        color: var(--tg-amber, #a45a00);
+        flex: none;
         font-weight: 600;
         text-decoration-line: underline;
         text-decoration-style: wavy;
-        text-decoration-color: var(--tg-amber-line, #d99a00);
-        text-decoration-thickness: 1.5px;
-        text-underline-offset: 3px;
+        text-decoration-color: var(--dsw-alias-state-warn-primary, #f59e0b);
+        text-decoration-thickness: 1.3px;
+        text-underline-offset: 4px;
       }
       .proof-check-issue-wrong.hint {
-        color: var(--tg-muted, #6b7280);
+        color: var(--dsw-alias-label-secondary, #61666b);
         font-weight: 500;
         text-decoration-style: dotted;
         text-decoration-thickness: 1.2px;
       }
-      .proof-check-issue-arrow { color: var(--tg-muted, #6b7280); }
-      .proof-check-issue-right { color: var(--tg-green, #15803d); }
+      .proof-check-issue-arrow {
+        flex: none;
+        color: var(--dsw-alias-label-caption, #adb2b8);
+      }
+      .proof-check-issue-right {
+        overflow: hidden;
+        color: var(--dsw-alias-state-success-primary, #22c55e);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
       .proof-check-fp-btn {
+        box-sizing: border-box;
         flex: none;
         padding: 4px 6px;
         border: 0;
-        border-radius: 6px;
+        border-radius: var(--dsw-radius-sm, 8px);
         background: transparent;
-        color: var(--tg-muted, #6b7280);
+        color: var(--dsw-alias-label-caption, #adb2b8);
         font: inherit;
         font-size: 11px;
+        line-height: 16px;
         cursor: pointer;
-        opacity: 0.55;
+        opacity: 0;
       }
       .proof-check-issue-row:hover .proof-check-fp-btn,
-      .proof-check-fp-btn:focus-visible { opacity: 1; }
+      .proof-check-fp-btn:focus-visible {
+        opacity: 1;
+      }
       .proof-check-fp-btn:hover {
-        background: var(--tg-hover, rgba(17, 24, 39, 0.055));
-        color: var(--tg-ink, #111827);
+        background: var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, 0.06));
+        color: var(--dsw-alias-label-primary, #0f1115);
+      }
+      .proof-check-fp-btn:focus-visible {
+        outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4176e6));
+        outline-offset: -2px;
+      }
+      @media (hover: none) {
+        .proof-check-fp-btn { opacity: 1; }
       }
       .proof-check-section-label {
-        padding: 6px 6px 2px;
-        color: var(--tg-muted, #6b7280);
-        font-size: 11px;
-        letter-spacing: 0.02em;
+        padding: 8px 8px 4px;
+        color: var(--dsw-alias-label-caption, #adb2b8);
+        font-size: 12px;
+        line-height: 18px;
       }
       .proof-check-disclosure {
+        box-sizing: border-box;
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
         width: 100%;
+        min-height: 34px;
         margin-top: 2px;
-        padding: 6px;
+        padding: 6px 8px;
         border: 0;
-        border-radius: 8px;
+        border-radius: var(--dsw-radius-md, 12px);
         background: transparent;
-        color: var(--tg-muted, #6b7280);
+        color: var(--dsw-alias-label-secondary, #61666b);
         font: inherit;
         font-size: 12px;
+        line-height: 18px;
         text-align: left;
         cursor: pointer;
       }
       .proof-check-disclosure:hover {
-        background: var(--tg-hover, rgba(17, 24, 39, 0.055));
-        color: var(--tg-ink, #111827);
+        background: var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, 0.06));
+        color: var(--dsw-alias-label-primary, #0f1115);
       }
-      .proof-check-disclosure-mark { font-size: 12px; opacity: 0.8; }
+      .proof-check-disclosure:focus-visible {
+        outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4176e6));
+        outline-offset: -2px;
+      }
+      .proof-check-disclosure-mark {
+        flex: none;
+        color: var(--dsw-alias-label-caption, #adb2b8);
+      }
       .proof-check-pop-foot {
         display: flex;
         justify-content: flex-end;
-        margin-top: 5px;
-        padding-top: 8px;
-        border-top: 1px solid var(--tg-line, rgba(17, 24, 39, 0.10));
+        margin-top: 4px;
+        padding-top: 4px;
+        border-top: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1));
       }
       .proof-check-btn-ghost {
-        padding: 4px 10px;
-        border: 1px solid var(--tg-line, rgba(17, 24, 39, 0.10));
-        border-radius: 8px;
+        box-sizing: border-box;
+        height: 32px;
+        padding: 0 12px;
+        border: 0;
+        border-radius: var(--dsw-radius-sm, 8px);
         background: transparent;
-        color: var(--tg-ink, #111827);
+        color: var(--dsw-alias-label-secondary, #61666b);
         font: inherit;
-        font-size: 12px;
+        font-size: 13px;
+        line-height: 20px;
         cursor: pointer;
       }
-      .proof-check-btn-ghost:hover { background: var(--tg-hover, rgba(17, 24, 39, 0.055)); }
+      .proof-check-btn-ghost:hover {
+        background: var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, 0.06));
+        color: var(--dsw-alias-label-primary, #0f1115);
+      }
+      .proof-check-btn-ghost:focus-visible {
+        outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4176e6));
+        outline-offset: -2px;
+      }
       .proof-check-empty {
-        padding: 10px 6px 8px;
-        color: var(--tg-muted, #6b7280);
-        font-size: 12.5px;
-        line-height: 1.6;
+        padding: 10px 8px;
+        color: var(--dsw-alias-label-secondary, #61666b);
+        font-size: 13px;
+        line-height: 20px;
       }
       .proof-check-link-btn {
-        padding: 0 2px;
+        padding: 0;
         border: 0;
+        border-radius: 4px;
         background: transparent;
-        color: var(--tg-amber, #a45a00);
+        color: var(--dsw-alias-link, #4176e6);
         font: inherit;
-        font-size: inherit;
+        font-size: 12px;
+        line-height: 18px;
         text-decoration: underline;
-        text-decoration-thickness: 1px;
         text-underline-offset: 2px;
         cursor: pointer;
       }
-      .proof-check-settings { display: flex; flex-direction: column; gap: 1px; }
+      .proof-check-link-btn:hover {
+        color: var(--dsw-alias-button-info-hover, #7aaaff);
+      }
+      .proof-check-link-btn:focus-visible {
+        outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4176e6));
+        outline-offset: 2px;
+      }
+      .proof-check-settings {
+        display: flex;
+        flex-direction: column;
+      }
       .proof-check-switch-row {
+        position: relative;
         display: flex;
         align-items: center;
         gap: 12px;
-        padding: 7px 6px;
-        border-radius: 8px;
+        min-height: 40px;
+        padding: 8px;
+        border-radius: var(--dsw-radius-md, 12px);
         cursor: pointer;
       }
-      .proof-check-switch-row:hover { background: var(--tg-hover, rgba(17, 24, 39, 0.055)); }
+      .proof-check-switch-row:hover {
+        background: var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, 0.06));
+      }
       .proof-check-switch-text {
         display: flex;
         flex: 1;
         flex-direction: column;
-        gap: 2px;
+        gap: 1px;
         min-width: 0;
       }
-      .proof-check-switch-title { color: var(--tg-ink, #111827); font-size: 12.5px; }
+      .proof-check-switch-title {
+        color: var(--dsw-alias-label-primary, #0f1115);
+        font-size: 13px;
+        line-height: 20px;
+      }
       .proof-check-switch-sub {
-        color: var(--tg-muted, #6b7280);
-        font-size: 11px;
-        line-height: 1.45;
+        color: var(--dsw-alias-label-caption, #adb2b8);
+        font-size: 12px;
+        line-height: 18px;
       }
       .proof-check-row-line {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        margin-top: 6px;
-        padding: 9px 6px 4px;
-        border-top: 1px solid var(--tg-line, rgba(17, 24, 39, 0.10));
-        color: var(--tg-muted, #6b7280);
+        margin-top: 4px;
+        padding: 10px 8px 4px;
+        border-top: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1));
+        color: var(--dsw-alias-label-secondary, #61666b);
         font-size: 12px;
+        line-height: 18px;
       }
-      .proof-check-row-right { display: inline-flex; align-items: center; gap: 4px; }
+      .proof-check-row-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--dsw-alias-label-caption, #adb2b8);
+      }
       .proof-check-advanced {
-        margin-top: 3px;
-        padding-top: 4px;
-        border-top: 1px solid var(--tg-line, rgba(17, 24, 39, 0.10));
+        margin-top: 2px;
+        padding-top: 2px;
+        border-top: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1));
       }
-      .proof-check-advanced summary {
+      .proof-check-advanced > summary {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 5px 6px;
-        border-radius: 7px;
-        color: var(--tg-muted, #6b7280);
-        font-size: 11.5px;
-        list-style: none;
+        min-height: 34px;
+        padding: 6px 8px;
+        border-radius: var(--dsw-radius-md, 12px);
+        color: var(--dsw-alias-label-secondary, #61666b);
+        font-size: 12px;
+        line-height: 18px;
         cursor: pointer;
+        list-style: none;
       }
-      .proof-check-advanced summary::-webkit-details-marker { display: none; }
-      .proof-check-advanced summary::after { content: "▸"; font-size: 11px; opacity: 0.8; }
-      .proof-check-advanced[open] summary::after { content: "▴"; }
-      .proof-check-advanced summary:hover {
-        background: var(--tg-hover, rgba(17, 24, 39, 0.055));
-        color: var(--tg-ink, #111827);
+      .proof-check-advanced > summary::-webkit-details-marker {
+        display: none;
+      }
+      .proof-check-advanced > summary::after {
+        content: "▸";
+        color: var(--dsw-alias-label-caption, #adb2b8);
+      }
+      .proof-check-advanced[open] > summary::after {
+        content: "▴";
+      }
+      .proof-check-advanced > summary:hover {
+        background: var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, 0.06));
+        color: var(--dsw-alias-label-primary, #0f1115);
+      }
+      .proof-check-advanced > summary:focus-visible {
+        outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4176e6));
+        outline-offset: -2px;
       }
       .proof-check-adv-body {
         display: flex;
         flex-direction: column;
-        gap: 6px;
-        padding: 4px 6px;
+        gap: 8px;
+        padding: 4px 8px 8px;
       }
       .proof-check-adv-row {
         display: flex;
         align-items: center;
         gap: 6px;
-        color: var(--tg-muted, #6b7280);
-        font-size: 11.5px;
+        color: var(--dsw-alias-label-secondary, #61666b);
+        font-size: 12px;
+        line-height: 18px;
       }
       .proof-check-adv-row input {
-        width: 52px;
-        padding: 3px 5px;
-        border: 1px solid var(--tg-line, rgba(17, 24, 39, 0.10));
-        border-radius: 6px;
-        background: var(--tg-input, #f3f4f6);
-        color: var(--tg-ink, #111827);
+        box-sizing: border-box;
+        width: 56px;
+        height: 28px;
+        padding: 3px 6px;
+        border: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1));
+        border-radius: var(--dsw-radius-sm, 8px);
+        background: var(--dsw-alias-bg-layer-1, #ffffff);
+        color: var(--dsw-alias-label-primary, #0f1115);
         font: inherit;
+        font-size: 12px;
         text-align: right;
       }
       .proof-check-adv-row input:focus-visible {
-        outline: 2px solid var(--tg-amber-line, #d99a00);
+        outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4176e6));
         outline-offset: 1px;
       }
-      .proof-check-adv-rate { margin-left: auto; color: var(--tg-muted, #6b7280); white-space: nowrap; }
-      .proof-check-adv-help { color: var(--tg-muted, #6b7280); font-size: 10.5px; line-height: 1.55; }
+      .proof-check-adv-rate {
+        margin-left: auto;
+        color: var(--dsw-alias-label-caption, #adb2b8);
+        white-space: nowrap;
+      }
+      .proof-check-adv-help {
+        color: var(--dsw-alias-label-caption, #adb2b8);
+        font-size: 11px;
+        line-height: 1.5;
+      }
       @media (prefers-reduced-motion: reduce) {
         .proof-check-panel { animation: none; }
         .proof-check-switch,
-        .proof-check-switch::after { transition: none; }
+        .proof-check-switch::after,
+        .proof-check-trigger { transition: none; }
       }
     `;
 
@@ -13730,25 +13942,6 @@ window.__ModuleLoader__.load({
       const number = Number.isFinite(value) ? value : 0;
       return Number.isInteger(number) ? String(number) : number.toFixed(1);
     };
-
-    function themeStyle(theme) {
-      return {
-        '--tg-surface': theme.surface,
-        '--tg-ink': theme.ink,
-        '--tg-muted': theme.muted,
-        '--tg-line': theme.line,
-        '--tg-soft': theme.soft,
-        '--tg-hover': theme.hover,
-        '--tg-input': theme.input,
-        '--tg-amber': theme.amber,
-        '--tg-amber-line': theme.amberLine,
-        '--tg-amber-soft': theme.amberSoft,
-        '--tg-green': theme.green,
-        '--tg-switch-on': theme.switchOn,
-        '--tg-switch-off': theme.switchOff,
-        '--tg-shadow': theme.shadow,
-      };
-    }
 
     function useDraft() {
       return useSyncExternalStore(draft.subscribe, draft.getSnapshot, draft.getSnapshot);
@@ -13774,7 +13967,8 @@ window.__ModuleLoader__.load({
       return next;
     }
 
-    function Dock() {
+    function Dock(props) {
+      const t = typeof props?.t === 'function' ? props.t : fallbackT;
       const rootRef = useRef(null);
       const panelRef = useRef(null);
       const [open, setOpen] = useState(false);
@@ -13785,7 +13979,6 @@ window.__ModuleLoader__.load({
       const [advancedOpen, setAdvancedOpen] = useState(false);
       const state = useDraft();
       const preference = useSettings();
-      const theme = readTheme();
       const [toleranceText, setToleranceText] = useState(String(preference.tolerance));
 
       const card = (active.card?.isConnected ? active.card : null) ?? document.querySelector(CARD_SELECTOR);
@@ -13801,33 +13994,6 @@ window.__ModuleLoader__.load({
         setOpen(true);
       };
 
-      // 跟着输入卡定位：始终贴在卡片右上角外侧。
-      useEffect(() => {
-        const host = rootRef.current?.parentElement;
-        if (!host) return undefined;
-        if (!card) {
-          host.style.display = 'none';
-          return undefined;
-        }
-        const sync = () => {
-          const rect = card.getBoundingClientRect();
-          if (rect.width === 0 && rect.height === 0) {
-            host.style.display = 'none';
-            return;
-          }
-          host.style.display = 'block';
-          host.style.right = `${Math.max(8, window.innerWidth - rect.right + 10)}px`;
-          host.style.bottom = `${Math.max(8, window.innerHeight - rect.top + 6)}px`;
-        };
-        sync();
-        window.addEventListener('resize', sync);
-        window.addEventListener('scroll', sync, true);
-        return () => {
-          window.removeEventListener('resize', sync);
-          window.removeEventListener('scroll', sync, true);
-        };
-      }, [card]);
-
       useEffect(() => {
         dismissPanel = () => setOpen(false);
         return () => {
@@ -13842,6 +14008,10 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (!open) return undefined;
+        const syncAnchor = () => {
+          const trigger = rootRef.current?.querySelector('.proof-check-trigger');
+          if (trigger) setAnchor(trigger.getBoundingClientRect());
+        };
         const onPointerDown = event => {
           if (panelRef.current?.contains(event.target)) return;
           if (rootRef.current?.contains(event.target)) return;
@@ -13850,9 +14020,13 @@ window.__ModuleLoader__.load({
         const onEscape = event => {
           if (event.key === 'Escape') setOpen(false);
         };
+        window.addEventListener('resize', syncAnchor);
+        window.addEventListener('scroll', syncAnchor, true);
         document.addEventListener('pointerdown', onPointerDown, true);
         document.addEventListener('keydown', onEscape, true);
         return () => {
+          window.removeEventListener('resize', syncAnchor);
+          window.removeEventListener('scroll', syncAnchor, true);
           document.removeEventListener('pointerdown', onPointerDown, true);
           document.removeEventListener('keydown', onEscape, true);
         };
@@ -13868,24 +14042,31 @@ window.__ModuleLoader__.load({
         ? `${sendControl.getAttribute?.('aria-label') ?? sendControl.title ?? sendControl.textContent ?? ''}`.trim().slice(0, 10)
         : '';
       const diagnostics = [
-        `输入框 ${editor ? '已识别' : '没找到'}`,
-        `画线 ${window.CSS?.highlights ? '可用' : '不支持'}`,
-        `发送键 ${sendControl ? `已识别${sendLabel ? `（${sendLabel}）` : ''}` : '没认出'}`,
+        editor ? t('diag.input.ok') : t('diag.input.missing'),
+        window.CSS?.highlights ? t('diag.paint.ok') : t('diag.paint.unsupported'),
+        sendControl
+          ? sendLabel
+            ? t('diag.send.okLabel', { label: sendLabel })
+            : t('diag.send.ok')
+          : t('diag.send.missing'),
       ].join(' · ');
 
       const analysis = state.analysis;
       const blocking = analysis.blockingCount;
       const hints = analysis.hintCount;
       const issues = analysis.issues;
+      const hintLabel = hints === 1
+        ? t('trigger.hints.one', { count: hints })
+        : t('trigger.hints.many', { count: hints });
       const triggerLabel = !preference.enabled
-        ? '校对已关'
+        ? t('trigger.off')
         : state.analyzing
-          ? '校对'
+          ? t('trigger.label')
           : blocking > 0
-            ? `${blocking} 处错字`
+            ? t('trigger.blocked', { count: blocking })
             : hints > 0
-              ? `${hints} 条建议`
-              : '校对';
+              ? hintLabel
+              : t('trigger.label');
       const tone = !preference.enabled
         ? 'off'
         : state.analyzing
@@ -13917,14 +14098,14 @@ window.__ModuleLoader__.load({
         setOpen(false);
         const control = findSendControl(reuseCard);
         if (!control) {
-          draft.set({ ...draft.getSnapshot(), note: '已放行：直接按 Enter 发送这一条（改动文字后会重新校验）。' });
+          draft.set({ ...draft.getSnapshot(), note: 'note.enter' });
           return;
         }
         pressControl(control);
         window.setTimeout(() => {
           const left = readText(editorOf(reuseCard)) ?? '';
           if (left.trim().length > 0) {
-            draft.set({ ...draft.getSnapshot(), note: '已放行：直接按 Enter 发送这一条（改动文字后会重新校验）。' });
+            draft.set({ ...draft.getSnapshot(), note: 'note.enter' });
           }
         }, 400);
       };
@@ -13939,6 +14120,11 @@ window.__ModuleLoader__.load({
         viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8,
         strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
       };
+      const checkIcon = h(
+        'svg',
+        { ...svgProps, className: 'proof-check-trigger-icon' },
+        h('path', { d: 'M5 12.5l4.1 4.1L19 6.8' }),
+      );
       const gearIcon = h(
         'svg',
         svgProps,
@@ -13958,7 +14144,7 @@ window.__ModuleLoader__.load({
               ? h(
                   'button',
                   {
-                    type: 'button', className: 'proof-check-icon-btn', 'aria-label': '返回', title: '返回',
+                    type: 'button', className: 'proof-check-icon-btn', 'aria-label': t('head.back'), title: t('head.back'),
                     onClick: () => setView('list'),
                   },
                   backIcon,
@@ -13974,7 +14160,7 @@ window.__ModuleLoader__.load({
               : h(
                   'button',
                   {
-                    type: 'button', className: 'proof-check-icon-btn', 'aria-label': '设置', title: '设置',
+                    type: 'button', className: 'proof-check-icon-btn', 'aria-label': t('head.settings'), title: t('head.settings'),
                     onClick: () => {
                       setView('settings');
                       setAdvancedOpen(false);
@@ -13984,9 +14170,9 @@ window.__ModuleLoader__.load({
                 ),
             h(
               'label',
-              { className: 'proof-check-top-switch', title: preference.enabled ? '关闭校对' : '开启校对' },
+              { className: 'proof-check-top-switch', title: preference.enabled ? t('head.disable') : t('head.enable') },
               h('input', {
-                type: 'checkbox', 'data-setting': 'enabled', 'aria-label': '开启校对',
+                type: 'checkbox', 'data-setting': 'enabled', 'aria-label': t('head.enable'),
                 checked: preference.enabled, onChange: onToggleEnabled,
               }),
               h('span', { className: 'proof-check-switch', 'aria-hidden': 'true' }),
@@ -14001,7 +14187,7 @@ window.__ModuleLoader__.load({
           h(
             'button',
             {
-              type: 'button', className: 'proof-check-issue-main', title: '点击在输入框里定位',
+              type: 'button', className: 'proof-check-issue-main', title: t('issue.locate'),
               onClick: () => {
                 selectIssue(editor, issue);
                 setOpen(false);
@@ -14018,10 +14204,10 @@ window.__ModuleLoader__.load({
           h(
             'button',
             {
-              type: 'button', className: 'proof-check-fp-btn', title: '这是误报，以后不再提示',
+              type: 'button', className: 'proof-check-fp-btn', title: t('issue.falsePositive.title'),
               onClick: () => ignoreIssue(issue),
             },
-            '误报',
+            t('issue.falsePositive'),
           ),
         );
 
@@ -14046,32 +14232,31 @@ window.__ModuleLoader__.load({
             key, type: 'button', className: 'proof-check-disclosure', 'aria-expanded': hintsOpen,
             onClick: () => setHintsOpen(value => !value),
           },
-          h('span', null, hintsOpen ? '收起建议' : text),
+          h('span', null, hintsOpen ? t('panel.collapseHints') : text),
           h('span', { className: 'proof-check-disclosure-mark', 'aria-hidden': 'true' }, hintsOpen ? '▴' : '▸'),
         );
 
       let panelBody = null;
       if (view === 'settings') {
         panelBody = [
-          head('校对设置', true),
+          head(t('settings.title'), true),
           h(
             'div',
             { key: 'settings', className: 'proof-check-settings' },
-            switchRow('开启校对', '', 'enabled', preference.enabled, onToggleEnabled),
-            switchRow('严格模式', '两字词也拦截，误报会更多', 'strict', preference.strict, event =>
+            switchRow(t('settings.strict'), t('settings.strict.sub'), 'strict', preference.strict, event =>
               updateSettings({ strict: event.target.checked }),
             ),
-            switchRow('在输入框标出建议', '关闭时，建议只出现在面板里', 'showHints', preference.showHints, event =>
+            switchRow(t('settings.showHints'), t('settings.showHints.sub'), 'showHints', preference.showHints, event =>
               updateSettings({ showHints: event.target.checked }),
             ),
             h(
               'div',
               { className: 'proof-check-row-line' },
-              h('span', null, '忽略的词'),
+              h('span', null, t('settings.ignored')),
               h(
                 'span',
                 { className: 'proof-check-row-right' },
-                `${preference.ignored.length} 个`,
+                t('settings.ignoredCount', { count: preference.ignored.length }),
                 preference.ignored.length > 0
                   ? h(
                       'button',
@@ -14082,7 +14267,7 @@ window.__ModuleLoader__.load({
                           if (editor) refresh(editor, true);
                         },
                       },
-                      '全部恢复',
+                      t('settings.restoreAll'),
                     )
                   : null,
               ),
@@ -14094,16 +14279,17 @@ window.__ModuleLoader__.load({
                 open: advancedOpen,
                 onToggle: event => setAdvancedOpen(event.currentTarget.open),
               },
-              h('summary', null, '高级'),
+              h('summary', null, t('settings.advanced')),
               h(
                 'div',
                 { className: 'proof-check-adv-body' },
                 h(
                   'label',
                   { className: 'proof-check-adv-row' },
-                  h('span', null, '容错率'),
+                  h('span', null, t('settings.tolerance')),
                   h('input', {
                     type: 'number', inputMode: 'decimal', min: 0, max: 100, step: 1,
+                    'aria-label': t('settings.tolerance'),
                     value: toleranceText,
                     onChange: event => {
                       const text = event.target.value;
@@ -14122,13 +14308,9 @@ window.__ModuleLoader__.load({
                     },
                   }),
                   h('span', null, '%'),
-                  h('span', { className: 'proof-check-adv-rate' }, `当前 ${fmt(analysis.rate)}%`),
+                  h('span', { className: 'proof-check-adv-rate' }, t('settings.rate', { rate: fmt(analysis.rate) })),
                 ),
-                h(
-                  'div',
-                  { className: 'proof-check-adv-help' },
-                  '0% 表示一处需修正就不让发送；填 100 就只提示、不拦截。',
-                ),
+                h('div', { className: 'proof-check-adv-help' }, t('settings.help')),
                 h('div', { className: 'proof-check-adv-help' }, diagnostics),
               ),
             ),
@@ -14136,26 +14318,26 @@ window.__ModuleLoader__.load({
         ];
       } else if (!preference.enabled) {
         panelBody = [
-          head('校对已关', false),
-          h('div', { key: 'empty', className: 'proof-check-empty' }, '输入时不再检查，也不会拦截发送。'),
+          head(t('panel.offTitle'), false),
+          h('div', { key: 'empty', className: 'proof-check-empty' }, t('panel.offBody')),
         ];
       } else {
         const blocks = issues.filter(issue => issue.level !== 'hint');
         const hintIssues = issues.filter(issue => issue.level === 'hint');
         const blockedMode = mode === 'blocked' && state.blocked && analysis.blocked;
         const parts = [];
-        if (state.note) parts.push(h('div', { key: 'note', className: 'proof-check-empty' }, state.note));
+        if (state.note) parts.push(h('div', { key: 'note', className: 'proof-check-empty' }, t(state.note)));
         if (issues.length === 0) {
           parts.push(
-            h('div', { key: 'empty', className: 'proof-check-empty' }, '没有发现需要修正的问题。'),
+            h('div', { key: 'empty', className: 'proof-check-empty' }, t('panel.empty')),
           );
-          panelBody = [head('校对', false), ...parts];
+          panelBody = [head(t('panel.title'), false), ...parts];
         } else if (blockedMode) {
           if (blocks.length) {
             parts.push(h('div', { key: 'blocks', className: 'proof-check-issue-list' }, blocks.map(issueRow)));
           }
           if (hintIssues.length) {
-            parts.push(disclosure(`${hintIssues.length} 条建议，不影响发送`, 'disclosure'));
+            parts.push(disclosure(t('panel.disclosureBlocked', { count: hintIssues.length }), 'disclosure'));
             if (hintsOpen) {
               parts.push(
                 h(
@@ -14174,18 +14356,18 @@ window.__ModuleLoader__.load({
                 'button',
                 {
                   type: 'button', className: 'proof-check-btn-ghost',
-                  title: '只放行这一次；改字后会重新校验', onClick: sendAnyway,
+                  title: t('panel.sendAnyway.title'), onClick: sendAnyway,
                 },
-                '仍要发送',
+                t('panel.sendAnyway'),
               ),
             ),
           );
-          panelBody = [head(`发现 ${analysis.blockingCount} 处错字`, false), ...parts];
+          panelBody = [head(t('panel.blockedTitle', { count: blocking }), false), ...parts];
         } else {
           if (blocks.length) {
             parts.push(h('div', { key: 'blocks', className: 'proof-check-issue-list' }, blocks.map(issueRow)));
             if (hintIssues.length) {
-              parts.push(disclosure(`${hintIssues.length} 条建议`, 'disclosure'));
+              parts.push(disclosure(t('panel.disclosure', { count: hintIssues.length }), 'disclosure'));
               if (hintsOpen) {
                 parts.push(
                   h(
@@ -14197,14 +14379,13 @@ window.__ModuleLoader__.load({
               }
             }
           } else {
-            parts.push(h('div', { key: 'label', className: 'proof-check-section-label' }, '建议'));
+            parts.push(h('div', { key: 'label', className: 'proof-check-section-label' }, t('panel.suggestions')));
             parts.push(h('div', { key: 'hints', className: 'proof-check-issue-list' }, hintIssues.map(issueRow)));
           }
-          panelBody = [head('校对', false), ...parts];
+          panelBody = [head(t('panel.title'), false), ...parts];
         }
       }
 
-      const themeVars = themeStyle(theme);
       const panelWidth = Math.min(352, window.innerWidth - 16);
       const panel = open && anchor
         ? createPortal(
@@ -14214,9 +14395,9 @@ window.__ModuleLoader__.load({
                 ref: panelRef,
                 className: 'proof-check-panel',
                 role: 'dialog',
-                'aria-label': '校对',
+                'aria-label': t('panel.aria'),
+                'data-proof-check-ui': 'true',
                 style: {
-                  ...themeVars,
                   left: Math.max(8, Math.min(anchor.right - panelWidth, window.innerWidth - panelWidth - 8)),
                   bottom: Math.max(8, window.innerHeight - anchor.top + 8),
                 },
@@ -14229,7 +14410,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { ref: rootRef, className: 'proof-check-bar', style: themeVars },
+        { ref: rootRef, className: 'proof-check-bar', 'data-proof-check-ui': 'true' },
         h(
           'button',
           {
@@ -14238,9 +14419,10 @@ window.__ModuleLoader__.load({
             'aria-haspopup': 'dialog',
             'aria-expanded': open,
             'data-tone': tone,
-            title: preference.enabled ? '发送前校对 · 点击查看建议与设置' : '发送前校对已关闭',
+            title: preference.enabled ? t('trigger.title.on') : t('trigger.title.off'),
             onClick: toggle,
           },
+          checkIcon,
           triggerLabel,
         ),
         panel,
@@ -14262,34 +14444,40 @@ window.__ModuleLoader__.load({
       ];
       for (const [type, handler] of listeners) document.addEventListener(type, handler, true);
 
-      let host = null;
-      let uiRoot = null;
-      if (document.body) {
-        host = document.createElement('div');
-        host.className = 'proof-check-host';
-        host.setAttribute('data-plugin', 'dsh-proof-check-ui');
-        document.body.appendChild(host);
-        uiRoot = createRoot(host);
-        uiRoot.render(h(Dock));
-      }
-
       ctx.effect(
-        () => () => {
-          clearTimeout(debounceTimer);
-          bypass.clear();
-          dismissPanel = null;
-          for (const [type, handler] of listeners) document.removeEventListener(type, handler, true);
-          if (uiRoot) uiRoot.unmount();
-          if (host) host.remove();
-          document.querySelector(`style[${STYLE_ATTR}]`)?.remove();
-          window.CSS?.highlights?.delete(HL_BLOCK);
-          window.CSS?.highlights?.delete(HL_HINT);
+        () => {
+          return () => {
+            clearTimeout(debounceTimer);
+            bypass.clear();
+            dismissPanel = null;
+            for (const [type, handler] of listeners) document.removeEventListener(type, handler, true);
+            document.querySelector(`style[${STYLE_ATTR}]`)?.remove();
+            window.CSS?.highlights?.delete(HL_BLOCK);
+            window.CSS?.highlights?.delete(HL_HINT);
+          };
         },
         'proof-check: document listeners',
       );
+
+      ctx.effect(
+        () => ctx.locale.register(NS, { zh, en }),
+        'proof-check: locale dictionaries',
+      );
+
+      ctx.slots.inject('conversation.input.right', () =>
+        ctx.slots.register(
+          {
+            name: 'conversation.input.right',
+            id: 'proof-check',
+            order: 0,
+            locale: NS,
+          },
+          Dock,
+        ),
+      );
     }
 
-    // Cordis 插件的模块契约：没有要注入的服务，只提供 apply。
-    return { inject: [], apply };
+    // Cordis 插件的模块契约：通过插槽挂到 DSH 输入区，文案走客户端 locale。
+    return { inject: ['slots', 'locale'], apply };
   },
 });

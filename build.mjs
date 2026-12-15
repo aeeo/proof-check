@@ -52,13 +52,12 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const { createPortal } = require('react-dom');
-    const { createRoot } = require('react-dom/client');
     const { useEffect, useRef, useState, useSyncExternalStore } = React;
 
 ${fragments.map(indent).join('\n\n')}
 
-    // Cordis 插件的模块契约：没有要注入的服务，只提供 apply。
-    return { inject: [], apply };
+    // Cordis 插件的模块契约：通过插槽挂到 DSH 输入区，文案走客户端 locale。
+    return { inject: ['slots', 'locale'], apply };
   },
 });
 `;
