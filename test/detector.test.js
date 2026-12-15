@@ -219,6 +219,27 @@ test('句末语气词把 → 吧', () => {
   assert.equal(analyzeText('好把').issues[0].right, '好吧');
 });
 
+test('把字句误写成吧：给我吧github pull一下 → 给我把github pull一下', () => {
+  const result = analyzeText('给我吧github pull一下', { tolerance: 0 });
+  const issue = result.issues.find(item => item.wrong === '吧');
+  assert.ok(issue, '没有识别出「吧 + 动作对象」');
+  assert.equal(issue.right, '把');
+  assert.equal(issue.kind, 'context');
+  assert.equal(issue.level, 'hint');
+  assert.equal(result.blocked, false);
+
+  assert.equal(analyzeText('我吧这个文件改一下').issues.find(item => item.wrong === '吧').right, '把');
+  assert.equal(analyzeText('帮我吧github pull一下').issues.find(item => item.wrong === '吧').right, '把');
+  assert.equal(analyzeText('给你吧这个文件发我').issues.find(item => item.wrong === '吧').right, '把');
+});
+
+test('把字句规则不误伤语气词「吧」', () => {
+  for (const text of ['给我吧', '给我吧，这个你拿走', '你吧，我不知道', '好吧这样也可以', '算了吧']) {
+    const result = analyzeText(text);
+    assert.equal(result.issues.length, 0, `不该报：${text}`);
+  }
+});
+
 test('人称代词复数：我门、他门 → 我们、他们', () => {
   const result = analyzeText('我门明天在说吧，他门都去');
   assert.deepEqual(words(result), ['我门', '他门']);
