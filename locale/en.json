@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Proof Check",
+    "description": "Local Chinese proofreading for DSH: catches definite typos before sending, hints at uncertain wording, fully offline.",
+    "detail": "docs/DETAIL.md"
+  }
+}

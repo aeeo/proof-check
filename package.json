@@ -1,0 +1,62 @@
+{
+  "name": "dsh-proof-check",
+  "version": "0.4.0",
+  "description": "DSH 输入框里的本地中文校对：确定错字发送前提醒，可疑用词只画轻提示。",
+  "type": "module",
+  "license": "MIT",
+  "author": "aeeo",
+  "private": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aeeo/proof-check.git"
+  },
+  "homepage": "https://github.com/aeeo/proof-check#readme",
+  "bugs": {
+    "url": "https://github.com/aeeo/proof-check/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "proofreading",
+    "chinese",
+    "typo-check",
+    "local-first"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test",
+    "check": "node --check index.js && node --check client.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

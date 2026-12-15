@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Proof Check 校对",
+    "description": "DSH 输入框里的本地中文校对：确定错字发送前提醒，可疑用词只画轻提示，全程离线。",
+    "detail": "docs/DETAIL.md"
+  }
+}
