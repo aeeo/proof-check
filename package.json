@@ -1,7 +1,7 @@
 {
   "name": "dsh-proof-check",
-  "version": "0.5.0",
-  "description": "DSH 输入框里的本地中文校对：确定错字发送前提醒，可疑用词只画轻提示。",
+  "version": "0.6.0",
+  "description": "DSH 输入框里的本地中英文校对：确定错字发送前提醒，可疑用词和英文拼写只画轻提示。",
   "type": "module",
   "license": "MIT",
   "author": "aeeo",
@@ -19,6 +19,8 @@
     "dsh-plugin",
     "proofreading",
     "chinese",
+    "english",
+    "spell-check",
     "typo-check",
     "local-first"
   ],

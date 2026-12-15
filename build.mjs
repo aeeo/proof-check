@@ -18,6 +18,8 @@ const SOURCES = [
   'src/rules.js',
   'src/generated.js',
   'src/context.js',
+  'src/english-data.js',
+  'src/english.js',
   'src/detector.js',
   'src/bypass.js',
   'src/ui.js',

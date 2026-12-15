@@ -406,3 +406,48 @@ test('可能跨词的两字提示不误报正常句子', () => {
     assert.equal(analyzeText(text, { tolerance: 0 }).issueCount, 0, `误报：${text}`);
   }
 });
+
+/* ---------------- 英文拼写 ---------------- */
+
+test('英文常见错拼只提示，不产生拦截也不改有效字数', () => {
+  const result = analyzeText('I recieve teh email, and I dont know.', { tolerance: 0 });
+  assert.deepEqual(
+    result.issues.map(issue => `${issue.wrong}->${issue.right}`),
+    ['recieve->receive', 'teh->the', 'dont->don\'t'],
+  );
+  assert.ok(result.issues.every(issue => issue.kind === 'english' && issue.level === 'hint'));
+  assert.equal(result.blocked, false);
+  assert.equal(result.effectiveChars, 0);
+});
+
+test('英文技术词、驼峰、全大写缩写与撇号不误报', () => {
+  const text = "Please config the tokenizer in the cordis plugin. TEH API is down. useState and I don't know.";
+  assert.equal(analyzeText(text, { tolerance: 0 }).issueCount, 0);
+});
+
+test('英文未知小写词给出单编辑建议', () => {
+  const issue = analyzeText('This is a wrod.', { tolerance: 0 }).issues.find(item => item.wrong === 'wrod');
+  assert.ok(issue);
+  assert.equal(issue.right, 'word');
+  assert.equal(issue.kind, 'english');
+  assert.equal(issue.level, 'hint');
+});
+
+test('英文错拼可以忽略', () => {
+  const result = analyzeText('I recieve teh email.', {
+    tolerance: 0,
+    ignored: ['recieve|receive'],
+  });
+  assert.deepEqual(words(result), ['teh']);
+});
+
+test('英文在代码、行内代码和 URL 里不报', () => {
+  const result = analyzeText('Use `recieve` here or https://exmaple.com/recieve', { tolerance: 0 });
+  assert.equal(result.issueCount, 0);
+});
+
+test('英文合法词同形键不误报', () => {
+  for (const text of ['to and fro', 'his pleas were heard', 'the price is 10 usd']) {
+    assert.equal(analyzeText(text, { tolerance: 0 }).issueCount, 0, `误报：${text}`);
+  }
+});

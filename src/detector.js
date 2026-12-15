@@ -12,6 +12,7 @@ import { BLOCK_RULES, HINT_RULES, DOUBLES, EXCEPTIONS, NO_HINT } from './rules.j
 import { GENERATED_BLOCK_PAIRS } from './block-generated.js';
 import { GENERATED_PAIRS } from './generated.js';
 import { CONTEXT_RULES } from './context.js';
+import { findEnglishIssues } from './english.js';
 
 /** 不参与校验的片段。 */
 const MASK_PATTERNS = [
@@ -273,6 +274,7 @@ export function analyzeText(text, options = {}) {
       });
     }
   }
+  issues.push(...findEnglishIssues(masked, ignored));
   issues.sort((a, b) => a.start - b.start || a.end - b.end);
 
   let effectiveChars = 0;

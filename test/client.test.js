@@ -301,6 +301,13 @@ test('两字词只提示，Enter 照常放行', async () => {
   assert.equal(event.prevented, false);
 });
 
+test('英文错拼只提示，Enter 照常放行', async () => {
+  const { document } = await loadPlugin();
+  const { editor } = mountComposer(document, 'I recieve teh email.');
+  const event = keydown(document, editor);
+  assert.equal(event.prevented, false);
+});
+
 test('Shift+Enter 换行不拦', async () => {
   const { document } = await loadPlugin();
   const { editor } = mountComposer(document, '在接再厉');

@@ -1,6 +1,6 @@
 # Proof Check
 
-DSH 输入框里的本地中文校对。输入区工具行只留一枚轻量触发器：有确定错字时显示「N 处错字」，发送前先提醒；可疑用词只显示「N 条建议」，不挡你发送。
+DSH 输入框里的本地中英文校对。输入区工具行只留一枚轻量触发器：有确定错字时显示「N 处错字」，发送前先提醒；可疑用词和英文拼写只显示「N 条建议」，不挡你发送。
 
 只支持 DeepSeek Harness（DSH）的 Web / Desktop 会话输入框。检测全部在浏览器本地完成，不联网、不调模型、不改写、不上传你的草稿。
 
@@ -25,12 +25,13 @@ DSH 输入框里的本地中文校对。输入区工具行只留一枚轻量触�
 
 - **输入时**：命中确定错字 → 「N 处错字」；只有建议 → 「N 条建议」；没问题 → 「校对」；在设置里关掉 → 「校对已关」且不再检查。
 - **发送前**：只对「确定错字」设闸。默认容错率 0%，有一处就拦；提示级（同音/形近、上下文猜测）永远不拦，严格模式除外。
+- **英文拼写**：只在输入框和面板里提示，永远不拦发送；不会和中文错字共享容错率。
 - **被拦后**：面板列出每一处「错 → 对」。点某行可定位；点「误报」把它加入本地忽略表；点「仍要发送」放行当前输入框的当前这段文字。
 - **面板**：没有关闭按钮。点面板外或按 Esc 自动收起；右上角是设置入口和校对总开关，设置页用「返回」回到面板。
 - **设置**：校对开关、严格模式、在输入框标出建议（关闭后只保留面板列表）、忽略的词（可一键全部恢复）、容错率。
 - **不打扰**：打开面板不会自动替换文字；你继续输入时面板自动收起；代码块、行内代码、URL、邮箱、HTML 标签和 `@提及` 不参与检查。
 
-## 三层检测
+## 中文检测分层
 
 中文没有词边界，单靠词表一定会误伤「两个正常词的交界处」（`所以经过` → `以经`、`一键全部` → `键全`、`这种新的` → `种新`）。所以按确定性分层，而不是按「像不像错别字」：
 
@@ -52,6 +53,18 @@ DSH 输入框里的本地中文校对。输入区工具行只留一枚轻量触�
 - 误报的常见正常搭配记录在 `src/rules.js` 的 `EXCEPTIONS` 中（如 `所以经常`、`现在在`、`我的的确确`、`一键全部`），命中时直接跳过。
 
 自动表不是手写的：`scripts/build-lexicon.mjs` 用 jieba 词频表和 pinyin-data，把常用词的一个字换成同音/形近字，丢掉仍是真词的组合、多音字、语料里高频出现或跨词边界的组合，最后得到只配做提示的候选表。拦截用的四字表由 `scripts/build-blocklist.mjs` 生成：从 jieba 的常用四字词出发，每次换一个字，只保留错形本身不是真词、错形的字都在常用字范围内、且没有被手写表覆盖的候选（上限 4,500 条）。数据与许可说明见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
+
+## 英文拼写
+
+英文只在本地提示，不参与发送拦截。它和中文词表并行运行：
+
+- **常见错拼表**（724 条）：`recieve → receive`、`teh → the`、`dont → don't`、`definately → definitely`。
+- **未知小写词的单编辑建议**：与 20,000 个高频英文词只差一个字母、换位或增删时给出最常用候选（如 `wrod → word`、`writting → writing`、`documnet → document`）。
+- **合法词允许表**：20,000 高频词 + 46,717 个常见英文词 + 开发/DSH 术语（`config`、`tokenizer`、`cordis` 等），避免把技术词当错拼。
+- **跳过**：全大写缩写（`API`、`TEH`）、驼峰（`useState`）、带撇号的词（`don't`，错拼表里的 `dont` 除外）、代码块、行内代码、URL、邮箱和 `@提及`。
+- **合法词同形键**：`fro`、`pleas`、`pah`、`usd`、`ned` 这类本身也是合法英文或常见缩写的错拼表键，运行时直接跳过，避免误报。
+
+词表与错拼表来自 [dsh-spell-check](https://github.com/adithyanraj03/dsh-spell-check)（MIT），合法词扩展来自 [FrequencyWords](https://github.com/hermitdave/FrequencyWords)（MIT）；生成脚本是 `scripts/build-english-data.mjs`，许可见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
 
 ## 容错率怎么算
 
@@ -80,8 +93,8 @@ rate = 需修正处数 / max(1, 有效中文字数) * 100
 
 ## 已知限制
 
-- 这是词典 + 规则 + 上下文搭配的启发式校对，不是语法/语义/事实/风格检查；会漏报，也会误报。
-- 不做英文拼写，不管漏字/多字，也不自动改写。常见两字同音错（如 `己经`）默认只提示；要拦就开启严格模式。
+- 中文是词典 + 规则 + 上下文搭配的启发式校对，不是语法/语义/事实/风格检查；会漏报，也会误报。英文只做本地拼写提示（常见错拼表 + 高频词单编辑建议），不做语法、大小写和专有名词检查，也不拦截发送。
+- 中文不管漏字/多字，也不自动改写。常见两字同音错（如 `己经`）默认只提示；要拦就开启严格模式。
 - 只拦前端输入手势（Enter / 发送按钮）。DSH 本地 HTTP API、其他客户端、直接调 API 都不受约束；Host 侧目前是空 `apply()`，没有服务端硬闸。
 - 触发器通过 DSH 客户端 `conversation.input.right` 插槽渲染，不覆盖输入框；发送按钮和输入框文本仍通过 `[data-composer-card]`、`contenteditable`、按钮标签等 DOM 特征识别，DSH 大改版后可能需要适配。
 - 画线使用 CSS Custom Highlight，不往编辑器 DOM 里插节点，所以不会破坏撤销栈和输入法；代价是不能一键替换。
@@ -91,7 +104,7 @@ rate = 需修正处数 / max(1, 有效中文字数) * 100
 
 ```bash
 node build.mjs               # src/*.js -> client.js（构建产物，不要手改）
-node --test                  # 47 个用例：检测器 36 + 客户端桩 9 + 放行状态 2
+node --test                  # 54 个用例：检测器 42 + 客户端桩 10 + 放行状态 2
 node --check client.js
 ```
 
@@ -113,6 +126,8 @@ proof-check/
   src/block-curated.js     人工校订的成语/固定搭配拦截表
   src/hint-curated.js      人工校订的两字提示表
   src/block-generated.js   生成的常用词拦截表（勿手改）
+  src/english.js           英文拼写检测（纯函数）
+  src/english-data.js      生成的英文词表与错拼表（勿手改）
   src/context.js           上下文规则（19 条）
   src/generated.js         自动生成的同音/形近表（勿手改）
   src/detector.js          掩码、重叠优先级、上下文扫描、容错率（纯函数）
@@ -121,8 +136,10 @@ proof-check/
   test/                    Node 单测与 DOM 桩
   scripts/build-lexicon.mjs  生成提示用的同音/形近表
   scripts/build-blocklist.mjs 生成四字拦截表
+  scripts/build-english-data.mjs 生成英文词表与错拼表
   scripts/mine-corpus.mjs    语料误报体检
   scripts/cdp-e2e.mjs        Chrome 端到端
+  data/                    英文源词表与错拼表
   docs/DETAIL.md           设计说明与边界
   THIRD_PARTY_NOTICES.md   第三方词典许可
 ```
